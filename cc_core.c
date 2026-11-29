@@ -1577,6 +1577,19 @@ void additive_expr_a(void)
 	additive_expr_stub_a();
 }
 
+void divide_pointer_difference(int size)
+{
+	if(size == 1) return;
+	emit_move(REGISTER_ONE, REGISTER_ZERO, NULL);
+	emit_load_immediate(REGISTER_ZERO, size, NULL);
+	if((KNIGHT_POSIX == Architecture) || (KNIGHT_NATIVE == Architecture)) emit_out("DIV R0 R1 R0\n");
+	else if(X86 == Architecture) emit_out("xchg_ebx,eax\ncdq\nidiv_ebx\n");
+	else if(AMD64 == Architecture) emit_out("xchg_rbx,rax\ncqo\nidiv_rbx\n");
+	else if(ARMV7L == Architecture) emit_out("{LR} PUSH_ALWAYS\n^~divides CALL_ALWAYS\n{LR} POP_ALWAYS\n");
+	else if(AARCH64 == Architecture) emit_out("sdiv_x0,x1,x0\n");
+	else if(Architecture & ARCH_FAMILY_RISCV) emit_out("rd_a0 rs1_a1 rs2_a0 div\n");
+}
+
 void additive_expr_stub_b(void)
 {
 	require(NULL != global_token, "Received EOF in additive_expr_stub_a\n");
@@ -1638,6 +1651,12 @@ void additive_expr_stub_b(void)
 
 		emit_pop(REGISTER_ONE, "_common_recursion");
 		emit_rsub(REGISTER_ZERO, REGISTER_ONE, current_target->is_signed, NULL);
+		if(type_is_pointer(left_type) && type_is_pointer(right_type) &&
+		   !type_is_function_pointer(left_type) && !type_is_function_pointer(right_type))
+		{
+			divide_pointer_difference(left_type->type->size);
+			current_target = signed_long;
+		}
 		additive_expr_stub_b();
 	}
 }
