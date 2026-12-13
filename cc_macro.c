@@ -542,7 +542,8 @@ void handle_define(void)
 	eat_current_token();
 
 	require(NULL != macro_token, "got an EOF terminated #define\n");
-	require('\n' != macro_token->s[0], "unexpected newline after #define\n");
+	require(in_set(macro_token->s[0], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"),
+	        "Expected identifier after #define\n");
 
 	/* insert new macro */
 	hold = calloc(1, sizeof(struct macro_list));

@@ -238,19 +238,11 @@ void new_token(char* s, int size)
 
 int get_token(int c)
 {
-	struct token_list* current = calloc(1, sizeof(struct token_list));
-	require(NULL != current, "Exhausted memory while getting token\n");
-
+	int previous;
 reset:
 	reset_hold_string();
-	string_index = 0;
-
 	c = clearWhiteSpace(c);
-	if(c == EOF)
-	{
-		free(current);
-		return c;
-	}
+	if(c == EOF) return c;
 	else if('#' == c)
 	{
 		c = consume_byte(c);
@@ -295,16 +287,13 @@ reset:
 		c = consume_byte(c);
 		if(c == '*')
 		{
+			previous = 0;
 			c = grab_byte();
-			while(c != '/')
+			while((previous != '*') || (c != '/'))
 			{
-				while(c != '*')
-				{
-					c = grab_byte();
-					require(EOF != c, "Hit EOF inside of block comment\n");
-				}
-				c = grab_byte();
 				require(EOF != c, "Hit EOF inside of block comment\n");
+				previous = c;
+				c = grab_byte();
 			}
 			c = grab_byte();
 			goto reset;
@@ -312,7 +301,7 @@ reset:
 		else if(c == '/')
 		{
 			c = grab_byte();
-			while (c != '\n')
+			while((c != '\n') && (c != EOF))
 			{
 				c = grab_byte();
 			}
@@ -478,5 +467,10 @@ struct token_list* read_all_tokens(FILE* a, struct token_list* current, char* fi
 		if(match("#FILENAME", token->s)) ch = change_filename(ch);
 	}
 
+	/* Macro expansion needs a line boundary even at an unterminated EOF. */
+	if(token != current)
+	{
+		if(!match("\n", token->s)) new_token("\n", 2);
+	}
 	return token;
 }
