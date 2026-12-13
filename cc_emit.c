@@ -47,13 +47,25 @@ int emit_string_index;
 void emit_to_string(char* s)
 {
 	emit_string_index = emit_string_index + copy_string(emit_string + emit_string_index, s, MAX_STRING - emit_string_index);
+	require(emit_string_index < MAX_STRING, "Instruction exceeds --max-string\n");
+	emit_string[emit_string_index] = 0;
 }
 
 void reset_emit_string(void)
 {
-	/* Emitted strings are just added to a linked list so we need a new one each time. */
-	emit_string = calloc(MAX_STRING, sizeof(char));
+	if(NULL == emit_string) emit_string = calloc(MAX_STRING, sizeof(char));
+	require(NULL != emit_string, "Out of memory formatting instruction\n");
+	emit_string[0] = 0;
 	emit_string_index = 0;
+}
+
+void emit_formatted(void)
+{
+	/* The output list outlives the formatting buffer. */
+	char* text = calloc(emit_string_index + 1, sizeof(char));
+	require(NULL != text, "Out of memory storing instruction\n");
+	copy_string(text, emit_string, emit_string_index);
+	emit_out(text);
 }
 
 char* integer_to_raw_byte_string(int value)
@@ -648,7 +660,7 @@ void emit_load_immediate(int reg, int value, char* note)
 {
 	reset_emit_string();
 	write_load_immediate(reg, value, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 /* Adds destination and source and places result in destination */
@@ -722,7 +734,7 @@ void emit_add(int destination_reg, int source_reg, int is_signed, char* note)
 {
 	reset_emit_string();
 	write_add(destination_reg, source_reg, is_signed, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 void write_add_immediate(int reg, int value, char* note)
@@ -773,7 +785,7 @@ void emit_add_immediate(int reg, int value, char* note)
 {
 	reset_emit_string();
 	write_add_immediate(reg, value, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 /* Subtracts destination and source and places result in destination */
@@ -848,7 +860,7 @@ void emit_sub(int destination_reg, int source_reg, int is_signed, char* note)
 {
 	reset_emit_string();
 	write_sub(destination_reg, source_reg, is_signed, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 void write_sub_immediate(int reg, int value, char* note)
@@ -903,7 +915,7 @@ void emit_sub_immediate(int reg, int value, char* note)
 {
 	reset_emit_string();
 	write_sub_immediate(reg, value, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 void write_rsub(int destination_reg, int source_reg, int is_signed, char* note)
@@ -981,7 +993,7 @@ void emit_rsub(int destination_reg, int source_reg, int is_signed, char* note)
 {
 	reset_emit_string();
 	write_rsub(destination_reg, source_reg, is_signed, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 void emit_mul_into_register_zero(int reg, char* note)
@@ -1095,7 +1107,7 @@ void emit_move(int destination_reg, int source_reg, char* note)
 {
 	reset_emit_string();
 	write_move(destination_reg, source_reg, note);
-	emit_out(emit_string);
+	emit_formatted();
 }
 
 void emit_load_relative_to_register(int destination, int offset_register, int value, char* note)
