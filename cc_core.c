@@ -487,7 +487,7 @@ char* load_value_signed(unsigned size)
 		else if(X86 == Architecture) return "movsx_eax,WORD_PTR_[eax]\n";
 		else if(AMD64 == Architecture) return "movsx_rax,WORD_PTR_[rax]\n";
 		else if(ARMV7L == Architecture) return "LOADS16 R0 LOAD R0 HALF_MEMORY\n";
-		else if(AARCH64 == Architecture) return "ldrsw_x0,[x0]\n";
+		else if(AARCH64 == Architecture) return "ldrsh_x0,[x0]\n";
 		else if((RISCV32 == Architecture) || (RISCV64 == Architecture)) return "rd_a0 rs1_a0 lh\n";
 	}
 	else if(size == 4)
@@ -496,7 +496,7 @@ char* load_value_signed(unsigned size)
 		else if(X86 == Architecture) return "mov_eax,[eax]\n";
 		else if(AMD64 == Architecture) return "movsx_rax,DWORD_PTR_[rax]\n";
 		else if(ARMV7L == Architecture) return "!0 R0 LOAD32 R0 MEMORY\n";
-		else if(AARCH64 == Architecture) return "ldr_w0,[x0]\n";
+		else if(AARCH64 == Architecture) return "ldrsw_x0,[x0]\n";
 		else if((RISCV32 == Architecture) || (RISCV64 == Architecture)) return "rd_a0 rs1_a0 lw\n";
 	}
 	else if(size == 8)
