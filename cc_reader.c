@@ -65,7 +65,7 @@ int grab_byte(void)
 
 int clearWhiteSpace(int c)
 {
-	if((32 == c) || (9 == c)) return clearWhiteSpace(grab_byte());
+	while((32 == c) || (9 == c)) c = grab_byte();
 	return c;
 }
 
@@ -74,6 +74,7 @@ int consume_byte(int c)
 	hold_string[string_index] = c;
 	string_index = string_index + 1;
 	require(MAX_STRING > string_index, "Token exceeded MAX_STRING char limit\nuse --max-string number to increase\n");
+	hold_string[string_index] = 0;
 	return grab_byte();
 }
 
@@ -98,39 +99,35 @@ int preserve_string(int c)
 
 char* concat_strings2(char* a, char* b)
 {
-	char* buf = calloc(MAX_STRING, sizeof(char));
-	int offset = copy_string(buf, a, MAX_STRING);
-	copy_string(buf + offset, b, MAX_STRING - offset);
-	return buf;
+	return concat_strings4(a, b, "", "");
 }
 
 char* concat_strings3(char* a, char* b, char* c)
 {
-	char* buf = calloc(MAX_STRING, sizeof(char));
-	int offset = copy_string(buf, a, MAX_STRING);
-	offset = offset + copy_string(buf + offset, b, MAX_STRING - offset);
-	copy_string(buf + offset, c, MAX_STRING - offset);
-	return buf;
+	return concat_strings4(a, b, c, "");
 }
 
 char* concat_strings4(char* a, char* b, char* c, char* d)
 {
-	char* buf = calloc(MAX_STRING, sizeof(char));
-	int offset = copy_string(buf, a, MAX_STRING);
-	offset = offset + copy_string(buf + offset, b, MAX_STRING - offset);
-	offset = offset + copy_string(buf + offset, c, MAX_STRING - offset);
-	copy_string(buf + offset, d, MAX_STRING - offset);
+	int size = string_length(a) + string_length(b) + string_length(c) + string_length(d);
+	require(size < MAX_STRING, "Concatenated string too long\n");
+	char* buf = calloc(size + 1, sizeof(char));
+	require(NULL != buf, "Out of memory concatenating strings\n");
+	int offset = copy_string(buf, a, size);
+	offset = offset + copy_string(buf + offset, b, size - offset);
+	offset = offset + copy_string(buf + offset, c, size - offset);
+	copy_string(buf + offset, d, size - offset);
 	return buf;
 }
 
 int copy_string(char* target, char* source, int max)
 {
 	int i = 0;
-	while(0 != source[i])
+	while(i < max)
 	{
+		if(0 == source[i]) break;
 		target[i] = source[i];
 		i = i + 1;
-		if(i == max) break;
 	}
 	return i;
 }
@@ -153,12 +150,7 @@ int preserve_keyword(int c, char* S)
 
 void reset_hold_string(void)
 {
-	int i = MAX_STRING;
-	while(0 <= i)
-	{
-		hold_string[i] = 0;
-		i = i - 1;
-	}
+	hold_string[0] = 0;
 	string_index = 0;
 }
 
@@ -374,29 +366,13 @@ reset:
 int consume_filename(int c)
 {
 	reset_hold_string();
-	int done = FALSE;
-
-	while(!done)
+	while((32 == c) || (9 == c) || (c == '\n')) c = grab_byte();
+	require(EOF != c, "Missing filename in #FILENAME\n");
+	do
 	{
-		if(c == EOF)
-		{
-			fputs("we don't support EOF as a filename in #FILENAME statements\n", stderr);
-			exit(EXIT_FAILURE);
-		}
-		else if((32 == c) || (9 == c) || (c == '\n'))
-		{
-			c = grab_byte();
-		}
-		else
-		{
-			do
-			{
-				c = consume_byte(c);
-				require(EOF != c, "Unterminated filename in #FILENAME\n");
-			} while((32 != c) && (9 != c) && ('\n' != c));
-			done = TRUE;
-		}
-	}
+		c = consume_byte(c);
+		require(EOF != c, "Unterminated filename in #FILENAME\n");
+	} while((32 != c) && (9 != c) && ('\n' != c));
 
 	/* with just a little extra to put in the matching at the end */
 	new_token(hold_string, string_index + 3);
