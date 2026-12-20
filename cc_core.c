@@ -35,7 +35,7 @@ struct type* current_target;
 char* break_target_head;
 char* break_target_func;
 char* break_target_num;
-char* continue_target_head;
+char* continue_target;
 struct token_list* break_frame;
 int current_count;
 int Address_of;
@@ -2523,27 +2523,7 @@ void process_if(void)
 	emit_label("_END_IF_", unique_id);
 }
 
-void process_case(void)
-{
-process_case_iter:
-	require(NULL != global_token, "incomplete case statement\n");
-	if(match("case", global_token->s)) return;
-	if(match("default", global_token->s)) return;
-	if(global_token->s[0] == '}') return;
-
-	if(match("break", global_token->s))
-	{
-		statement();
-		require(NULL != global_token, "incomplete case statement\n");
-	}
-	else
-	{
-		statement();
-		require(NULL != global_token, "incomplete case statement\n");
-		goto process_case_iter;
-	}
-}
-
+/* A switch owns break but inherits continue from the enclosing loop. */
 void process_switch(void)
 {
 	maybe_bootstrap_error("switch/case statements");
@@ -2551,13 +2531,11 @@ void process_switch(void)
 	char* nested_break_head = break_target_head;
 	char* nested_break_func = break_target_func;
 	char* nested_break_num = break_target_num;
-	char* nested_continue_head = continue_target_head;
 
 	char* number_string = int2str(current_count, 10, TRUE);
 	current_count = current_count + 1;
 
 	break_target_head = "_SWITCH_END_";
-	continue_target_head = NULL; /* don't allow continue in switch statements */
 	break_target_num = number_string;
 	break_frame = function->locals;
 	break_target_func = function->s;
@@ -2584,17 +2562,18 @@ void process_switch(void)
 	/* must be switch (exp) {$STATEMENTS}; form */
 	require_match("ERROR in process_switch\nMISSING {\n", "{");
 	struct case_list* backtrack = NULL;
+	struct case_list* c;
 	int value;
-process_switch_iter:
-	require(NULL != global_token, "incomplete switch statement\n");
-	if(match("case", global_token->s))
+	require_token();
+	while(!match("}", global_token->s))
 	{
-		require_extra_token();
-		value = constant_expression();
-		require_token();
-		if(':' == global_token->s[0])
+		if(match("case", global_token->s))
 		{
-			struct case_list* c = calloc(1, sizeof(struct case_list));
+			require_extra_token();
+			value = constant_expression();
+			require_match("ERROR in process_switch\nMISSING : after case\n", ":");
+			c = calloc(1, sizeof(struct case_list));
+			require(NULL != c, "Out of memory recording switch case\n");
 			c->next = backtrack;
 			c->value = int2str(value, 10, FALSE);
 			backtrack = c;
@@ -2603,35 +2582,22 @@ process_switch_iter:
 			emit_out("_");
 			emit_out(unique_id);
 			emit_out("\n");
-			require_extra_token();
-			process_case();
-			require_token();
 		}
-		else line_error();
-		goto process_switch_iter;
-	}
-	else if(match("default", global_token->s))
-	{ /* because of how M2-Planet treats labels */
-		has_default = TRUE;
-		require_extra_token();
-		require_match("ERROR in process_switch\nMISSING : after default\n", ":");
-		emit_label("_SWITCH_DEFAULT_", unique_id);
-
-		require(NULL != global_token, "recieved EOF before switch closing }\n");
-		/* collect statements until } */
-		while(!match("}", global_token->s))
+		else if(match("default", global_token->s))
 		{
-			statement();
-			require(NULL != global_token, "recieved EOF before switch closing }\n");
+			require(!has_default, "Duplicate default in switch\n");
+			has_default = TRUE;
+			require_extra_token();
+			require_match("ERROR in process_switch\nMISSING : after default\n", ":");
+			emit_label("_SWITCH_DEFAULT_", unique_id);
 		}
-
-		emit_unconditional_jump("_SWITCH_END_", unique_id, "jump over the switch table");
+		else statement();
+		require_token();
 	}
+	global_token = global_token->next;
 
-	/* Switch statements must end with } */
-	require_match("ERROR in process_switch\nMISSING }\n", "}");
-
-	/* create the table */
+	/* Falling off the last case must exit even when there is no default. */
+	emit_unconditional_jump("_SWITCH_END_", unique_id, "jump over the switch table");
 	emit_label("_SWITCH_TABLE_", unique_id);
 
 	char* buf;
@@ -2661,7 +2627,6 @@ process_switch_iter:
 	break_target_head = nested_break_head;
 	break_target_func = nested_break_func;
 	break_target_num = nested_break_num;
-	continue_target_head = nested_continue_head;
 	break_frame = nested_locals;
 }
 
@@ -2671,18 +2636,18 @@ void process_for(void)
 	char* nested_break_head = break_target_head;
 	char* nested_break_func = break_target_func;
 	char* nested_break_num = break_target_num;
-	char* nested_continue_head = continue_target_head;
+	char* nested_continue = continue_target;
 
 	char* number_string = int2str(current_count, 10, TRUE);
 	current_count = current_count + 1;
 
 	break_target_head = "FOR_END_";
-	continue_target_head = "FOR_ITER_";
 	break_target_num = number_string;
 	break_frame = function->locals;
 	break_target_func = function->s;
 
 	char* unique_id = create_unique_id("", function->s, number_string);
+	continue_target = concat_strings2("FOR_ITER_", unique_id);
 
 	emit_out("# FOR_initialization_");
 	emit_out(unique_id);
@@ -2718,7 +2683,7 @@ void process_for(void)
 
 	emit_unconditional_jump("FOR_THEN_", unique_id, "Go to body");
 
-	emit_label("FOR_ITER_", unique_id);
+	emit_label("", continue_target);
 
 	require_match("ERROR in process_for\nMISSING ;2\n", ";");
 	if(!match(")", global_token->s))
@@ -2734,14 +2699,14 @@ void process_for(void)
 	statement();
 	require(NULL != global_token, "Reached EOF inside of function\n");
 
-	emit_unconditional_jump("FOR_ITER_", unique_id, "Repeat iteration");
+	emit_unconditional_jump("", continue_target, "Repeat iteration");
 
 	emit_label("FOR_END_", unique_id);
 
 	break_target_head = nested_break_head;
 	break_target_func = nested_break_func;
 	break_target_num = nested_break_num;
-	continue_target_head = nested_continue_head;
+	continue_target = nested_continue;
 	break_frame = nested_locals;
 }
 
@@ -2767,7 +2732,7 @@ void process_do(void)
 	char* nested_break_head = break_target_head;
 	char* nested_break_func = break_target_func;
 	char* nested_break_num = break_target_num;
-	char* nested_continue_head = continue_target_head;
+	char* nested_continue = continue_target;
 
 	char* number_string = int2str(current_count, 10, TRUE);
 	current_count = current_count + 1;
@@ -2775,7 +2740,7 @@ void process_do(void)
 	char* unique_id = create_unique_id("", function->s, number_string);
 
 	break_target_head = "DO_END_";
-	continue_target_head = "DO_TEST_";
+	continue_target = concat_strings2("DO_TEST_", unique_id);
 	break_target_num = number_string;
 	break_frame = function->locals;
 	break_target_func = function->s;
@@ -2786,7 +2751,7 @@ void process_do(void)
 	statement();
 	require_token();
 
-	emit_label("DO_TEST_", unique_id);
+	emit_label("", continue_target);
 
 	require_match("ERROR in process_do\nMISSING while\n", "while");
 	require_match("ERROR in process_do\nMISSING (\n", "(");
@@ -2802,7 +2767,7 @@ void process_do(void)
 	break_target_head = nested_break_head;
 	break_target_func = nested_break_func;
 	break_target_num = nested_break_num;
-	continue_target_head = nested_continue_head;
+	continue_target = nested_continue;
 }
 
 
@@ -2813,7 +2778,7 @@ void process_while(void)
 	char* nested_break_head = break_target_head;
 	char* nested_break_func = break_target_func;
 	char* nested_break_num = break_target_num;
-	char* nested_continue_head = continue_target_head;
+	char* nested_continue = continue_target;
 
 	char* number_string = int2str(current_count, 10, TRUE);
 	current_count = current_count + 1;
@@ -2821,12 +2786,12 @@ void process_while(void)
 	char* unique_id = create_unique_id("", function->s, number_string);
 
 	break_target_head = "END_WHILE_";
-	continue_target_head = "WHILE_";
+	continue_target = concat_strings2("WHILE_", unique_id);
 	break_target_num = number_string;
 	break_frame = function->locals;
 	break_target_func = function->s;
 
-	emit_label("WHILE_", unique_id);
+	emit_label("", continue_target);
 
 	global_token = global_token->next;
 	require_match("ERROR in process_while\nMISSING (\n", "(");
@@ -2842,14 +2807,14 @@ void process_while(void)
 	statement();
 	require(NULL != global_token, "Reached EOF inside of function\n");
 
-	emit_unconditional_jump("WHILE_", unique_id, "Repeat loop");
+	emit_unconditional_jump("", continue_target, "Repeat loop");
 
 	emit_label("END_WHILE_", unique_id);
 
 	break_target_head = nested_break_head;
 	break_target_func = nested_break_func;
 	break_target_num = nested_break_num;
-	continue_target_head = nested_continue_head;
+	continue_target = nested_continue;
 	break_frame = nested_locals;
 }
 
@@ -2885,15 +2850,13 @@ void process_break(void)
 
 void process_continue(void)
 {
-	if(NULL == continue_target_head)
+	if(NULL == continue_target)
 	{
 		line_error();
 		fputs("Not inside of a loop\n", stderr);
 		exit(EXIT_FAILURE);
 	}
 	require_extra_token();
-
-	char* continue_target = concat_strings4(continue_target_head, break_target_func, "_", break_target_num);
 
 	emit_unconditional_jump("", continue_target, "Continue statement");
 
