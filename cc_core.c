@@ -38,7 +38,6 @@ char* break_target_num;
 char* continue_target;
 struct token_list* break_frame;
 int current_count;
-int Address_of;
 
 /* Imported functions */
 char* int2str(int x, int base, int signed_p);
@@ -619,8 +618,6 @@ int is_compound_assignment(char* token)
 	return FALSE;
 }
 
-void postfix_expr_stub(void);
-
 /*
  * primary-expr:
  * FAILURE
@@ -870,100 +867,27 @@ void emit_va_end_intrinsic(void)
 	require_match("Invalid token at end of __va_start, expected ')'", ")");
 }
 
-int num_dereference_after_postfix;
-void prefix_expr_inc_or_dec(void);
-struct type* lookup_global_type(void);
-int token_starts_type_name(struct token_list* token)
+/* A prefix update needs the address of the final operand, not the
+ * address of every pointer used to reach it. In *p = x, for example,
+ * the assignment applies to *p and we need the value of p. */
+enum
 {
-	if(NULL == token) return FALSE;
-	if(match("const", token->s) || match("extern", token->s))
-	{
-		return token_starts_type_name(token->next);
-	}
-	if(match("enum", token->s) || match("struct", token->s) || match("union", token->s))
-	{
-		return TRUE;
-	}
+	OPERAND_NORMAL = 0,
+	OPERAND_ADDRESS = 1,
+	OPERAND_VALUE = 2,
+};
 
-	struct token_list* old_token = global_token;
-	global_token = token;
-	struct type* type = lookup_global_type();
-	global_token = old_token;
-	return NULL != type;
+int needs_address(int mode, char* next)
+{
+	if(match("++", next) || match("--", next) || match(".", next)) return TRUE;
+	if(match("[", next) || match("->", next) || match("(", next)) return FALSE;
+	if(mode == OPERAND_ADDRESS) return TRUE;
+	if(mode == OPERAND_VALUE) return FALSE;
+	return match("=", next) || is_compound_assignment(next);
 }
 
-void dereference_parenthesized_expression(int num_dereference)
+void primary_expr_variable(int mode)
 {
-	require_match("Expected '(' after dereference operator.\n", "(");
-	expression();
-	require_match("Expected ')' after dereferenced expression.\n", ")");
-
-	while(num_dereference > 1)
-	{
-		current_target = current_target->type;
-		emit_out(load_value(current_target->size, current_target->is_signed));
-		num_dereference = num_dereference - 1;
-	}
-
-	current_target = current_target->type;
-	if(!match("=", global_token->s) && !is_compound_assignment(global_token->s))
-	{
-		emit_out(load_value(current_target->size, current_target->is_signed));
-	}
-}
-
-void primary_expr_variable(void)
-{
-	/* A prefix ++ or -- stands ahead of the operand's `*`s. */
-	int is_prefix_operator = match("++", global_token->prev->s) || match("--", global_token->prev->s);
-	int num_dereference = 0;
-	while(global_token->s[0] == '*') {
-		require_extra_token();
-		num_dereference = num_dereference + 1;
-	}
-	num_dereference_after_postfix = num_dereference;
-
-	if(match("++", global_token->s) || match("--", global_token->s))
-	{
-		prefix_expr_inc_or_dec();
-		if(match("=", global_token->s) || is_compound_assignment(global_token->s))
-		{
-			while(num_dereference > 1)
-			{
-				current_target = current_target->type;
-				emit_out(load_value(current_target->size, current_target->is_signed));
-				num_dereference = num_dereference - 1;
-			}
-			if(num_dereference > 0)
-			{
-				current_target = current_target->type;
-			}
-		}
-		else while(num_dereference > 0)
-		{
-			current_target = current_target->type;
-			emit_out(load_value(current_target->size, current_target->is_signed));
-			num_dereference = num_dereference - 1;
-		}
-		return;
-	}
-
-	struct type* cast_type = NULL;
-	if(global_token->s[0] == '(')
-	{
-		if((num_dereference > 0) && !token_starts_type_name(global_token->next))
-		{
-			dereference_parenthesized_expression(num_dereference);
-			return;
-		}
-
-		require_extra_token();
-
-		cast_type = type_name();
-
-		require_match("Expected token ')' in type cast.\n", ")");
-	}
-
 	char* s = global_token->s;
 	require_extra_token();
 
@@ -997,88 +921,24 @@ void primary_expr_variable(void)
 
 	struct token_list* variable = load_address_of_variable_into_register(REGISTER_ZERO, s);
 	int options = variable->options;
-	int is_array = options & TLO_ARRAY;
-	if(is_array)
+	if(options & TLO_ARRAY)
 	{
 		/* Locals are inline. Globals and statics hold a pointer to the
 		 * storage. In either case, subscripting needs a pointer to the element. */
 		if(!(options & TLO_LOCAL)) emit_out(load_value(register_size, FALSE));
 		current_target = current_target->indirect;
-	}
-
-	if(cast_type != NULL)
-	{
-		current_target = cast_type;
-	}
-
-	if(TRUE == Address_of) return;
-	if(is_array && 0 == num_dereference) return;
-
-	if(match(".", global_token->s))
-	{
-		postfix_expr_stub();
 		return;
 	}
+	if(options & TLO_FUNCTION) return;
+	if(needs_address(mode, global_token->s)) return;
 
-	/* The prefix operator's operand is the variable itself only when no
-	 * subscript follows: `++p[i]` indexes through p's value, so p is loaded
-	 * as for any subscript. `++*p` names the cell p points at, so it takes
-	 * the store path's loads, which leave that cell's address. */
-	int is_prefix_operand = is_prefix_operator && !match("[", global_token->s);
-	int is_postfix_operator = (match("++", global_token->s) || match("--", global_token->s)) && (options != TLO_STATIC && options != TLO_GLOBAL);
-	int is_function = options & TLO_FUNCTION;
-
-	if((is_prefix_operand && 0 == num_dereference && options != TLO_STATIC && options != TLO_GLOBAL) || is_postfix_operator || is_function)
-	{
-		return;
-	}
-
-	int is_assignment = match("=", global_token->s) || (is_prefix_operand && 0 != num_dereference);
-	int is_compound_operator = is_compound_assignment(global_token->s);
-
-	if(!is_assignment && !is_compound_operator && !is_array)
-	{
-		int size = register_size;
-		if(options == TLO_LOCAL || options == TLO_ARGUMENT)
-		{
-			size = current_target->size;
-		}
-		emit_out(load_value(size, current_target->is_signed));
-	}
-
-	if(is_assignment)
-	{
-		while (num_dereference > 0)
-		{
-			if(!is_array)
-			{
-				emit_out(load_value(current_target->size, current_target->is_signed));
-			}
-			is_array = FALSE;
-			current_target = current_target->type;
-			num_dereference = num_dereference - 1;
-		}
-	}
-	else
-	{
-		int should_not_deref;
-		while (num_dereference > 0)
-		{
-			/* Function pointers are special in C.
-			 * They can be dereferenced an infinite amount of times but still just be the actual pointer. */
-			should_not_deref = current_target->type == current_target->type->type && (current_target->type->options & TO_FUNCTION_POINTER);
-
-			if(!should_not_deref)
-			{
-				current_target = current_target->type;
-				emit_out(load_value(current_target->size, current_target->is_signed));
-			}
-			num_dereference = num_dereference - 1;
-		}
-	}
+	int size = register_size;
+	if(options == TLO_LOCAL || options == TLO_ARGUMENT) size = current_target->size;
+	emit_out(load_value(size, current_target->is_signed));
 }
 
-void primary_expr(void);
+void primary_expr(int mode);
+void postfix_operand(int mode);
 void postfix_expr(void);
 struct type* promote_type(struct type* a, struct type* b)
 {
@@ -1101,6 +961,12 @@ struct type* promote_type(struct type* a, struct type* b)
 	return i;
 }
 
+void load_update_operand(char* note)
+{
+	if(current_target->size == register_size) emit_dereference(REGISTER_ZERO, note);
+	else emit_out(load_value(current_target->size, current_target->is_signed));
+}
+
 void prefix_expr_inc_or_dec(void)
 {
 	int is_subtract = global_token->s[0] == '-';
@@ -1110,13 +976,12 @@ void prefix_expr_inc_or_dec(void)
 
 	emit_push(REGISTER_ZERO, "Previous value");
 	require_extra_token();
-	postfix_expr();
+	postfix_operand(OPERAND_ADDRESS);
 	emit_pop(REGISTER_ONE, "Restore previous value");
 
 	emit_push(REGISTER_ONE, "Previous value");
 	emit_push(REGISTER_ZERO, "Address of variable");
-
-	emit_dereference(REGISTER_ZERO, "Deref to get value");
+	load_update_operand("Deref to get value");
 
 	int value = 1;
 	if(type_is_pointer(current_target))
@@ -1137,6 +1002,12 @@ void prefix_expr_inc_or_dec(void)
 
 	/* Store REGISTER_ZERO in REGISTER_ONE deref */
 	emit_out(store_value(current_target->size));
+	if(current_target->size < register_size)
+	{
+		/* A prefix expression returns the value converted to the cell's type. */
+		emit_move(REGISTER_ZERO, REGISTER_ONE, "Address of variable");
+		emit_out(load_value(current_target->size, current_target->is_signed));
+	}
 
 	emit_pop(REGISTER_ONE, "Previous value");
 
@@ -1230,7 +1101,7 @@ void arithmetic_recursion(FUNCTION f, char* s1, char* s2, char* name, FUNCTION i
  *         postfix-expr . member
  */
 struct type* lookup_member(struct type* parent, char* name);
-void postfix_expr_arrow(void)
+void postfix_expr_arrow(int mode)
 {
 	emit_out("# looking up offset\n");
 	require_extra_token();
@@ -1244,11 +1115,10 @@ void postfix_expr_arrow(void)
 		emit_add_immediate(REGISTER_ZERO, i->offset, "-> offset calculation");
 	}
 
-	if(global_token->s[0] == '.') return;
-
-	int is_postfix_operator = match("++", global_token->s) || match("--", global_token->s);
+	if(needs_address(mode, global_token->s)) return;
+	if(match("[", global_token->s) && !type_is_pointer(current_target)) return;
 	/* We don't yet support assigning structs to structs */
-	if((!match("=", global_token->s) && !is_compound_assignment(global_token->s) && !is_postfix_operator && (register_size >= i->size)))
+	if(register_size >= i->size)
 	{
 		emit_out(load_value(i->size, i->is_signed));
 	}
@@ -1263,7 +1133,7 @@ void postfix_expr_inc_or_dec(void)
 	emit_push(REGISTER_ONE, "Old register one value");
 
 	emit_push(REGISTER_ZERO, "Address of variable");
-	emit_dereference(REGISTER_ZERO, "Get value");
+	load_update_operand("Get value");
 
 	/* We need the address to be at the top of the stack and the value to be below it */
 	emit_pop(REGISTER_ONE, "Address of variable");
@@ -1293,17 +1163,10 @@ void postfix_expr_inc_or_dec(void)
 	emit_pop(REGISTER_ZERO, "Value before postfix operator");
 	emit_pop(REGISTER_ONE, "Previous value");
 
-	while (num_dereference_after_postfix > 0)
-	{
-		emit_out(load_value(current_target->type->size, current_target->type->is_signed));
-		current_target = current_target->type;
-		num_dereference_after_postfix = num_dereference_after_postfix - 1;
-	}
-
 	emit_out("# postfix inc/dec end\n");
 }
 
-void postfix_expr_dot(void)
+void postfix_expr_dot(int mode)
 {
 	maybe_bootstrap_error("Member access using .");
 	emit_out("# looking up offset\n");
@@ -1317,18 +1180,14 @@ void postfix_expr_dot(void)
 	{
 		emit_add_immediate(REGISTER_ZERO, i->offset, ". offset calculation");
 	}
-	int is_postfix_operator = match("++", global_token->s) || match("--", global_token->s);
-	if(match("=", global_token->s) || is_compound_assignment(global_token->s) || is_postfix_operator) return;
-	if(match("[", global_token->s) || match(".", global_token->s)) return;
+	if(needs_address(mode, global_token->s)) return;
+	if(match("[", global_token->s) && !type_is_pointer(current_target)) return;
 
 	emit_out(load_value(current_target->size, current_target->is_signed));
 }
 
-void postfix_expr_array(void)
+void postfix_expr_array(int mode)
 {
-	char* prefix_operator = global_token->prev->prev->s;
-	int was_address_of = Address_of;
-
 	struct type* array = current_target;
 	emit_push(REGISTER_ZERO, "_common_recursion");
 
@@ -1353,7 +1212,6 @@ void postfix_expr_array(void)
 	}
 
 	struct type* indexed_type = current_target->type;
-	char* assign = "";
 	if(indexed_type->size != 1)
 	{
 		emit_mul_register_zero_with_immediate(indexed_type->size, "primary expr array");
@@ -1364,19 +1222,11 @@ void postfix_expr_array(void)
 	require_match("ERROR in postfix_expr\nMissing ]\n", "]");
 	require(NULL != global_token, "truncated array expression\n");
 
-	int is_prefix_operator = match("++", prefix_operator) || match("--", prefix_operator);
-	int is_postfix_operator = match("++", global_token->s) || match("--", global_token->s);
-	if(match("=", global_token->s) || is_compound_assignment(global_token->s) || match(".", global_token->s) || is_prefix_operator || is_postfix_operator || was_address_of)
-	{
-		assign = "";
-	}
-	else
-	{
-		assign = load_value(indexed_type->size, indexed_type->is_signed);
-	}
 	current_target = indexed_type;
-
-	emit_out(assign);
+	if(!needs_address(mode, global_token->s))
+	{
+		emit_out(load_value(indexed_type->size, indexed_type->is_signed));
+	}
 }
 
 /*
@@ -1471,31 +1321,31 @@ int unary_expr_sizeof(void)
 	return size;
 }
 
-void postfix_expr_stub(void)
+void postfix_expr_stub(int mode)
 {
 	require(NULL != global_token, "Unexpected EOF, improperly terminated primary expression\n");
 	if(match("[", global_token->s))
 	{
-		postfix_expr_array();
-		postfix_expr_stub();
+		postfix_expr_array(mode);
+		postfix_expr_stub(mode);
 	}
 
 	if(match("->", global_token->s))
 	{
-		postfix_expr_arrow();
-		postfix_expr_stub();
+		postfix_expr_arrow(mode);
+		postfix_expr_stub(mode);
 	}
 
 	if(match(".", global_token->s))
 	{
-		postfix_expr_dot();
-		postfix_expr_stub();
+		postfix_expr_dot(mode);
+		postfix_expr_stub(mode);
 	}
 
 	if(match("++", global_token->s) || match("--", global_token->s))
 	{
 		postfix_expr_inc_or_dec();
-		postfix_expr_stub();
+		postfix_expr_stub(mode);
 	}
 
 	if(global_token->s[0] == '(')
@@ -1513,10 +1363,42 @@ void postfix_expr_stub(void)
 	}
 }
 
+void postfix_operand(int mode)
+{
+	require_token();
+	if(match("&", global_token->s))
+	{
+		mode = OPERAND_ADDRESS;
+		require_extra_token();
+	}
+
+	/* Postfix operators bind before leading stars. Keep the count local:
+	 * parsing the index in p[*i]++ must not dereference the result. */
+	int stars = 0;
+	while(match("*", global_token->s))
+	{
+		stars = stars + 1;
+		require_extra_token();
+	}
+	int base_mode = mode;
+	if(stars > 0) base_mode = OPERAND_VALUE;
+	primary_expr(base_mode);
+	postfix_expr_stub(base_mode);
+
+	while(stars > 0)
+	{
+		/* Dereferencing a function designator leaves the same function. */
+		if(type_is_function_pointer(current_target)) return;
+		current_target = current_target->type;
+		stars = stars - 1;
+		if(0 == stars && needs_address(mode, global_token->s)) return;
+		emit_out(load_value(current_target->size, current_target->is_signed));
+	}
+}
+
 void postfix_expr(void)
 {
-	primary_expr();
-	postfix_expr_stub();
+	postfix_operand(OPERAND_NORMAL);
 }
 
 /*
@@ -1909,24 +1791,29 @@ void conditional_expr(void)
 	}
 }
 
-/*
- * expression:
- *         conditional-expr
- *         conditional-expr = expression
- */
+/* For (x)++ and ++(x), the operator is outside the parentheses.
+ * A grouped pointer followed by a subscript or -> still needs its value. */
+int grouped_address(int mode)
+{
+	struct token_list* token = global_token;
+	int depth = 1;
+	while(NULL != token)
+	{
+		if(match("(", token->s)) depth = depth + 1;
+		if(match(")", token->s)) depth = depth - 1;
+		token = token->next;
+		if(0 == depth)
+		{
+			if(NULL == token) return FALSE;
+			return needs_address(mode, token->s);
+		}
+	}
+	return FALSE;
+}
 
-void primary_expr(void)
+void primary_expr(int mode)
 {
 	require(NULL != global_token, "Received EOF where primary expression expected\n");
-	if(match("&", global_token->s))
-	{
-		Address_of = TRUE;
-		require_extra_token();
-	}
-	else
-	{
-		Address_of = FALSE;
-	}
 
 	if(match("sizeof", global_token->s)) emit_load_immediate(REGISTER_ZERO, unary_expr_sizeof(), "load sizeof");
 	else if(match("-", global_token->s))
@@ -1988,17 +1875,13 @@ void primary_expr(void)
 				type_size = function_pointer;
 			}
 			require_match("Invalid character received in cast. Expected ')'.\n", ")");
-			postfix_expr();
+			postfix_operand(OPERAND_VALUE);
 			current_target = type_size;
 		}
 		else
 		{
-			expression();
-			while(match(",", global_token->s))
-			{
-				require_extra_token();
-				expression();
-			}
+			if(grouped_address(mode)) postfix_operand(OPERAND_ADDRESS);
+			else comma_expr();
 			require_match("Error in Primary expression\nDidn't get )\n", ")");
 		}
 	}
@@ -2015,10 +1898,9 @@ void primary_expr(void)
 		}
 		else
 		{
-			primary_expr_variable();
+			primary_expr_variable(mode);
 		}
 	}
-	else if(global_token->s[0] == '*') primary_expr_variable();
 	else if(in_set(global_token->s[0], "0123456789"))
 	{
 		primary_expr_number(global_token->s);
@@ -2217,6 +2099,11 @@ char* compound_operation(char* operator, int is_signed)
 }
 
 
+/*
+ * expression:
+ *         conditional-expr
+ *         conditional-expr = expression
+ */
 void expression(void)
 {
 	conditional_expr();
@@ -3703,7 +3590,6 @@ void declare_global_variable(struct type* type_size, struct token_list* variable
 void program(void)
 {
 	function = NULL;
-	Address_of = FALSE;
 	struct type* type_size;
 	char* name;
 	struct type* base_type;
