@@ -21,13 +21,7 @@
  * the control. Every cell starts with a distinct value, so a change to the
  * wrong cell, or to no cell, shows. The cells are read back through a char
  * pointer.
- *
- * The increment itself may still be as wide as a pointer, which is a
- * separate defect. The values are therefore chosen so that adding or
- * subtracting one never carries or borrows out of the target cell, and the
- * arrays are longer than the cells used, so such an access stays inside
- * them. Cells 8 and 15 are far sentinels, read after every operation, so a
- * wide write that changes more than the target still shows. */
+ * Cells 8 and 15 are far sentinels, read after every operation. */
 char gbuf[16];
 char* g;
 
