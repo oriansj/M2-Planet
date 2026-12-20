@@ -995,7 +995,16 @@ void primary_expr_variable(void)
 		return;
 	}
 
-	struct token_list* type = load_address_of_variable_into_register(REGISTER_ZERO, s);
+	struct token_list* variable = load_address_of_variable_into_register(REGISTER_ZERO, s);
+	int options = variable->options;
+	int is_array = options & TLO_ARRAY;
+	if(is_array)
+	{
+		/* Locals are inline. Globals and statics hold a pointer to the
+		 * storage. In either case, subscripting needs a pointer to the element. */
+		if(!(options & TLO_LOCAL)) emit_out(load_value(register_size, FALSE));
+		current_target = current_target->indirect;
+	}
 
 	if(cast_type != NULL)
 	{
@@ -1003,8 +1012,7 @@ void primary_expr_variable(void)
 	}
 
 	if(TRUE == Address_of) return;
-
-	int options = type->options;
+	if(is_array && 0 == num_dereference) return;
 
 	if(match(".", global_token->s))
 	{
@@ -1018,25 +1026,17 @@ void primary_expr_variable(void)
 	 * the store path's loads, which leave that cell's address. */
 	int is_prefix_operand = is_prefix_operator && !match("[", global_token->s);
 	int is_postfix_operator = (match("++", global_token->s) || match("--", global_token->s)) && (options != TLO_STATIC && options != TLO_GLOBAL);
-	int is_indexed_local_array = match("[", global_token->s) && (options & TLO_LOCAL_ARRAY);
-	int is_local_array = (options & TLO_LOCAL_ARRAY) != 0;
 	int is_function = options & TLO_FUNCTION;
 
-	if((is_prefix_operand && 0 == num_dereference && options != TLO_STATIC && options != TLO_GLOBAL) || is_postfix_operator || is_indexed_local_array || is_function)
+	if((is_prefix_operand && 0 == num_dereference && options != TLO_STATIC && options != TLO_GLOBAL) || is_postfix_operator || is_function)
 	{
-		return;
-	}
-
-	if((options & TLO_LOCAL_ARRAY) && 0 == num_dereference)
-	{
-		current_target = current_target->indirect;
 		return;
 	}
 
 	int is_assignment = match("=", global_token->s) || (is_prefix_operand && 0 != num_dereference);
 	int is_compound_operator = is_compound_assignment(global_token->s);
 
-	if(!is_assignment && !is_compound_operator && !is_local_array)
+	if(!is_assignment && !is_compound_operator && !is_array)
 	{
 		int size = register_size;
 		if(options == TLO_LOCAL || options == TLO_ARGUMENT)
@@ -1050,11 +1050,11 @@ void primary_expr_variable(void)
 	{
 		while (num_dereference > 0)
 		{
-			if(!is_local_array)
+			if(!is_array)
 			{
 				emit_out(load_value(current_target->size, current_target->is_signed));
 			}
-			is_local_array = FALSE;
+			is_array = FALSE;
 			current_target = current_target->type;
 			num_dereference = num_dereference - 1;
 		}
@@ -2399,7 +2399,7 @@ void collect_local(void)
 		{
 			maybe_bootstrap_error("array on the stack");
 
-			a->options = a->options | TLO_LOCAL_ARRAY;
+			a->options = a->options | TLO_ARRAY;
 
 			require_extra_token();
 
@@ -3674,6 +3674,8 @@ int global_static_array(struct type* type_size, char* name)
 
 void declare_global_variable(struct type* type_size, struct token_list* variable)
 {
+	/* An incomplete array has no length yet but still decays to a pointer. */
+	if(match("[", global_token->s)) variable->options = variable->options | TLO_ARRAY;
 	variable->array_modifier = global_static_array(type_size, variable->s);
 }
 
