@@ -126,7 +126,7 @@ struct type
 enum
 {
 	TLO_NONE = 0,
-	TLO_LOCAL_ARRAY = 1,
+	TLO_ARRAY = 1,
 	TLO_STATIC = 2,
 	TLO_GLOBAL = 4,
 	TLO_ARGUMENT = 8,
