@@ -1120,7 +1120,7 @@ void postfix_expr_arrow(int mode)
 	/* We don't yet support assigning structs to structs */
 	if(register_size >= i->size)
 	{
-		emit_out(load_value(i->size, i->is_signed));
+		emit_out(load_value(i->size, current_target->is_signed));
 	}
 }
 
