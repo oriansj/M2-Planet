@@ -18,6 +18,8 @@
 ** Changed
 Use buffers to speed up reads/writes.
 Deduplicate strings in the final binary. This should save a few kilobytes of executable.
+** Fixed
+Declaring a variable with =extern= no longer emits storage for it.
 
 * 1.13.1 - 2025-08-17
 ** Fixed
