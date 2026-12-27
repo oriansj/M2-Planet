@@ -3566,6 +3566,32 @@ void declare_global_variable(struct type* type_size, struct token_list* variable
 	variable->array_modifier = global_static_array(type_size, variable->s);
 }
 
+/* extern only defines the variable if there is an initializer */
+int is_extern_without_initializer(struct token_list* declarator)
+{
+	while(!match(";", declarator->s) && !match(",", declarator->s))
+	{
+		if(match("=", declarator->s)) return FALSE;
+		declarator = declarator->next;
+		require(NULL != declarator, "Unterminated global\n");
+	}
+	return TRUE;
+}
+
+/* The storage is emitted by the definition */
+void declare_extern_variable(struct token_list* variable)
+{
+	variable->array_modifier = 0;
+	if(match("[", global_token->s))
+	{
+		variable->options = variable->options | TLO_ARRAY;
+		require_extra_token();
+		if(!match("]", global_token->s)) variable->array_modifier = constant_expression();
+		require_match("missing close bracket\n", "]");
+		require(NULL != global_token, "Unterminated global array declaration\n");
+	}
+}
+
 /*
  * program:
  *     declaration
@@ -3594,6 +3620,7 @@ void program(void)
 	char* name;
 	struct type* base_type;
 	struct type* current_type;
+	int is_extern;
 
 new_type:
 	/* Deal with garbage input */
@@ -3616,6 +3643,7 @@ new_type:
 		require_extra_token();
 	}
 
+	is_extern = match("extern", global_token->s);
 	type_size = type_name();
 	/* Deal with case of struct definitions */
 	if(global_token->s[0] == ';')
@@ -3650,7 +3678,14 @@ new_type:
 			}
 
 			global_symbol_list = sym_declare(name, current_type, global_symbol_list, TLO_GLOBAL);
-			declare_global_variable(current_type, global_symbol_list);
+			if(is_extern && is_extern_without_initializer(global_token))
+			{
+				declare_extern_variable(global_symbol_list);
+			}
+			else
+			{
+				declare_global_variable(current_type, global_symbol_list);
+			}
 
 			if(global_token->s[0] == ',')
 			{
